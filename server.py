@@ -24,6 +24,7 @@ import studio_views as views
 from atlas import REGIONS
 from backup import MAX_BYTES, make_backup, restore_backup
 from geocoder import lookup
+from hosted_store import HostedDatabase, HostedUnavailable
 from studio_store import (
     BASE, MIME, TAGS, UPLOAD_LIMIT, authorized_media, connect, content_bytes,
     file_format, guide_for, initialize, new_day, new_trip,
@@ -208,7 +209,15 @@ class Handler(BaseHTTPRequestHandler):
         self.do_GET()
 
     def do_GET(self):
+        try:
+            self.get()
+        except HostedUnavailable:
+            self.response(503, "Dane są chwilowo niedostępne. Spróbuj ponownie.", "text/plain")
+
+    def get(self):
         path = urlsplit(self.path).path
+        if path == "/healthz":
+            return self.response(200, "ok", "text/plain")
         if path == "/":
             return self.redirect("/studio/")
         if path == "/studio":
@@ -221,7 +230,7 @@ class Handler(BaseHTTPRequestHandler):
 
         with closing(connect(self.server.db)) as db:
             if path == "/demo/" and self.server.demo:
-                trip = db.execute("SELECT token FROM trips WHERE id=(SELECT value FROM meta WHERE key='demo-trip')").fetchone()
+                trip = db.execute("SELECT token FROM trips WHERE id=(SELECT CAST(value AS BIGINT) FROM meta WHERE key='demo-trip')").fetchone()
                 return self.redirect(f'/wyprawa/{trip["token"]}/') if trip else self.missing()
             participant = TRIP_PATH.fullmatch(path)
             if participant:
@@ -246,8 +255,23 @@ class Handler(BaseHTTPRequestHandler):
         if resource.startswith("files/"):
             asset = authorized_media(db, trip["id"], resource.removeprefix("files/"))
             if asset:
-                return self.response(200, content_bytes(asset), MIME[asset["ext"]], ranges=True)
+                return self.send_media(db, asset)
         return self.missing()
+
+    def send_media(self, db, asset):
+        mime = MIME[asset["ext"]]
+        byte_range = self.headers.get("Range", "")
+        if getattr(db, "hosted", False) and asset["storage_key"]:
+            simple = re.fullmatch(r"bytes=(\d{0,16})-(\d{0,16})", byte_range)
+            requested = byte_range if simple and any(simple.groups()) else None
+            status, received, body = db.storage.download(asset["storage_key"], requested)
+            if status in (206, 416):
+                content_range = next((value for name, value in received.items()
+                                      if name.lower() == "content-range"), None)
+                headers = {"Content-Range": content_range} if content_range else None
+                return self.response(status, body, mime, extra=headers, ranges=True)
+            return self.response(200, body, mime, ranges=True)
+        return self.response(200, content_bytes(asset), mime, ranges=True)
 
     def studio_get(self, db, path, key):
         if path in ("/studio/", "/studio/login"):
@@ -272,7 +296,7 @@ class Handler(BaseHTTPRequestHandler):
             location, media = place.groups()
             if media:
                 asset = db.execute("SELECT * FROM media WHERE place_id=? AND id=?", (location, media)).fetchone()
-                return self.response(200, content_bytes(asset), MIME[asset["ext"]], ranges=True) if asset else self.missing()
+                return self.send_media(db, asset) if asset else self.missing()
             item = db.execute("SELECT * FROM places WHERE id=?", (location,)).fetchone()
             return self.response(200, views.place_detail(db, item, key)) if item else self.missing()
         return self.missing()
@@ -311,6 +335,8 @@ class Handler(BaseHTTPRequestHandler):
                 source.seek(0)
                 with closing(connect(self.server.db)) as db:
                     restore_backup(db, source)
+        except HostedUnavailable:
+            return self.json_response(503, {"error": "Magazyn danych jest chwilowo niedostępny."})
         except ValueError as error:
             return self.json_response(400, {"error": str(error)})
         return self.json_response(200, {"ok": True})
@@ -321,6 +347,9 @@ class Handler(BaseHTTPRequestHandler):
         limit = UPLOAD_LIMIT * 4 + 128 * 1024 if mime == "multipart/form-data" else 128 * 1024
         if not 0 < length <= limit:
             raise ValueError("Formularz jest pusty albo pliki przekraczają łącznie 160 MB.")
+        if mime == "multipart/form-data" and isinstance(self.server.db, HostedDatabase):
+            from hosted_upload import read_multipart
+            return read_multipart(self.rfile, self.headers["Content-Type"], length)
         raw = self.rfile.read(length)
         if mime == "application/x-www-form-urlencoded":
             values = parse_qs(raw.decode(), keep_blank_values=True, max_num_fields=24)
@@ -357,6 +386,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.response(401, views.login("Zaloguj się, aby otworzyć panel."))
         if path == "/studio/backup/import":
             return self.import_archive(key)
+        media = {}
         try:
             values, media = self.read_form()
             if path == "/studio/login":
@@ -373,13 +403,22 @@ class Handler(BaseHTTPRequestHandler):
                     self.server.sessions.pop(self.token(), None)
                 return self.redirect("/studio/", ("", 0))
             with closing(connect(self.server.db)) as db, db:
+                if getattr(db, "hosted", False):
+                    db.begin_write()
                 location = self.mutate(db, path, values, media)
             return self.redirect(location) if location else self.missing()
+        except HostedUnavailable:
+            return self.response(503, "Dane są chwilowo niedostępne. Spróbuj ponownie.", "text/plain")
         except (ValueError, UnicodeError) as error:
             prior = urlsplit(self.headers.get("Referer", "")).path
             back = prior if re.fullmatch(r"/studio/(?:atlas|trip/\d+|place/\d+)?", prior) else "/studio/"
             body = f'<section class="panel login-panel"><h1>Sprawdź formularz</h1><a class="button" href="{back}">Wróć do Studio</a></section>'
             return self.response(400, views.layout("Sprawdź formularz", body, key, message=str(error)))
+        finally:
+            for files in media.values():
+                for _, uploaded in files:
+                    if hasattr(uploaded, "close"):
+                        uploaded.close()
 
     def mutate(self, db, path, values, media):
         if path == "/studio/trip/new":
@@ -388,8 +427,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/studio/place/new":
             cursor = db.execute("""INSERT INTO places
                 (name,category,description,latitude,longitude,local_name,country,region,historical_sources,description_format)
-                VALUES (?,?,?,?,?,?,?,?,?,'markdown')""", place_fields(values))
-            place_id = cursor.lastrowid
+                VALUES (?,?,?,?,?,?,?,?,?,'markdown') RETURNING id""", place_fields(values))
+            place_id = cursor.fetchone()["id"]
             for field, kind in (("photos", "photo"), ("recordings", "audio")):
                 self.add_media(db, place_id, kind, media.get(field, []))
             return f"/studio/place/{place_id}"
@@ -433,8 +472,9 @@ class Handler(BaseHTTPRequestHandler):
             item = values.get("place", "")
             if not re.fullmatch(r"\d{1,15}", item) or not db.execute("SELECT 1 FROM places WHERE id=?", (item,)).fetchone():
                 raise ValueError("Wybierz miejsce z Atlasu Erti.")
-            db.execute("""INSERT OR IGNORE INTO itinerary VALUES
-                       (?,?,(SELECT COALESCE(MAX(sort),0)+1 FROM itinerary WHERE day_id=?))""", (day_id, item, day_id))
+            db.execute("""INSERT INTO itinerary VALUES
+                       (?,?,(SELECT COALESCE(MAX(sort),0)+1 FROM itinerary WHERE day_id=?))
+                       ON CONFLICT (day_id,place_id) DO NOTHING""", (day_id, item, day_id))
         else:
             place = re.fullmatch(r"place/(\d{1,15})/(remove|up|down)", op)
             if not place:
@@ -462,12 +502,18 @@ class Handler(BaseHTTPRequestHandler):
 
     @staticmethod
     def add_media(db, place_id, kind, files, title=""):
-        for filename, data in files:
+        for filename, uploaded in files:
+            data = uploaded.read() if hasattr(uploaded, "read") else uploaded
             ext = file_format(data, kind)
             fallback = Path(filename.replace(chr(92), "/")).stem[:150] or "Plik"
             label = title if title and len(files) == 1 else fallback
-            db.execute("INSERT INTO media (id,place_id,kind,ext,name,data) VALUES (?,?,?,?,?,?)",
-                       (secrets.token_hex(16), place_id, kind, ext, label, data))
+            if getattr(db, "hosted", False):
+                key = db.upload(data, MIME[ext])
+                db.execute("INSERT INTO media (id,place_id,kind,ext,name,storage_key) VALUES (?,?,?,?,?,?)",
+                           (secrets.token_hex(16), place_id, kind, ext, label, key))
+            else:
+                db.execute("INSERT INTO media (id,place_id,kind,ext,name,data) VALUES (?,?,?,?,?,?)",
+                           (secrets.token_hex(16), place_id, kind, ext, label, data))
 
     def edit_place(self, db, place_id, action, values, media):
         if not db.execute("SELECT 1 FROM places WHERE id=?", (place_id,)).fetchone():
@@ -489,10 +535,12 @@ class Handler(BaseHTTPRequestHandler):
             if not matched:
                 return None
             asset_id, operation = matched.groups()
-            asset = db.execute("SELECT kind FROM media WHERE id=? AND place_id=?", (asset_id, place_id)).fetchone()
+            asset = db.execute("SELECT * FROM media WHERE id=? AND place_id=?", (asset_id, place_id)).fetchone()
             if not asset:
                 return None
             if operation == "remove":
+                if getattr(db, "hosted", False):
+                    db.retire(asset["storage_key"])
                 db.execute("DELETE FROM media WHERE id=?", (asset_id,))
             elif operation == "rename":
                 db.execute("UPDATE media SET name=? WHERE id=?", (form_text(values, "name", 150, True), asset_id))
@@ -500,10 +548,17 @@ class Handler(BaseHTTPRequestHandler):
                 files = media.get("media", [])
                 if len(files) != 1:
                     raise ValueError("Wybierz jeden plik zastępczy.")
-                _, data = files[0]
+                _, uploaded = files[0]
+                data = uploaded.read() if hasattr(uploaded, "read") else uploaded
                 ext = file_format(data, asset["kind"])
-                db.execute("UPDATE media SET id=?,ext=?,data=?,demo_name=NULL WHERE id=?",
-                           (secrets.token_hex(16), ext, data, asset_id))
+                if getattr(db, "hosted", False):
+                    key = db.upload(data, MIME[ext])
+                    db.retire(asset["storage_key"])
+                    db.execute("UPDATE media SET id=?,ext=?,data=NULL,storage_key=?,demo_name=NULL WHERE id=?",
+                               (secrets.token_hex(16), ext, key, asset_id))
+                else:
+                    db.execute("UPDATE media SET id=?,ext=?,data=?,demo_name=NULL WHERE id=?",
+                               (secrets.token_hex(16), ext, data, asset_id))
         return root
 
 
@@ -526,15 +581,25 @@ def password_from(state):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=3000)
+    parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "3000")))
     parser.add_argument("--state-dir", type=Path, default=BASE / ".erti-state")
     parser.add_argument("--secure-cookie", action="store_true", help="Wymagaj HTTPS dla sesji Studio.")
     parser.add_argument("--demo", action="store_true", help="Dodaj publiczne zdjęcia i próbne wyprawy.")
     args = parser.parse_args()
     args.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    data = args.state_dir / "erti.sqlite"
-    initialize(data, args.demo)
-    server = Application((args.host, args.port), data, password_from(args.state_dir), args.secure_cookie, args.demo)
+    hosted = HostedDatabase.from_env()
+    if os.environ.get("ERTI_REQUIRE_HOSTED") and not hosted:
+        raise SystemExit("Ustaw ERTI_DATABASE_URL. Wdrożenie wymaga trwałej bazy.")
+    if hosted:
+        if not os.environ.get("ERTI_STUDIO_PASSWORD") or args.demo:
+            raise SystemExit("Wdrożenie wymaga ERTI_STUDIO_PASSWORD i uruchomienia bez --demo.")
+        data = hosted
+        hosted.initialize()
+    else:
+        data = args.state_dir / "erti.sqlite"
+        initialize(data, args.demo)
+    server = Application((args.host, args.port), data, password_from(args.state_dir),
+                         args.secure_cookie or bool(hosted), args.demo)
     print(f"Erti Pocket działa na porcie {server.server_port}. Studio: /studio/.", flush=True)
     if not os.environ.get("ERTI_STUDIO_PASSWORD"):
         print(f"Hasło Studio zapisano w {args.state_dir / 'studio-password.txt'}", flush=True)

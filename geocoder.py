@@ -55,5 +55,6 @@ def lookup(db, query, country):
                 results.append({"label": ", ".join(segments)[:300], "latitude": latitude, "longitude": longitude})
         with db:
             db.execute("DELETE FROM geocode_cache WHERE expires<=?", (now,))
-            db.execute("INSERT OR REPLACE INTO geocode_cache VALUES (?,?,?)", (key, now + 7 * 86400, json.dumps(results)))
+            db.execute("""INSERT INTO geocode_cache VALUES (?,?,?)
+                       ON CONFLICT(query) DO UPDATE SET expires=excluded.expires,payload=excluded.payload""", (key, now + 7 * 86400, json.dumps(results)))
         return results

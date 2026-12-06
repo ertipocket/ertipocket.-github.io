@@ -57,12 +57,7 @@ W Studio otwórz **Kopia bazy**. Eksport ZIP obejmuje Atlas, wyprawy, kolejne dn
 
 Import zastępuje bazę po potwierdzeniu. Nieprawidłowe archiwum zostaje odrzucone przed zapisem. Rozmiar przesyłanej i rozpakowanej kopii można dostosować przez `ERTI_BACKUP_MAX_BYTES` (domyślnie 2 GiB).
 
-## Propozycja bezpłatnego hostingu
+## Wdrożenie bez karty
 
-**Oracle Cloud Always Free, Ubuntu, Caddy i SQLite na osobnym dysku blokowym.** Jedna maszyna Arm Ampere A1 z 1 OCPU i 6 GB RAM wystarcza do wdrożenia tego prototypu. Przy tworzeniu wybierz oznaczenie **Always Free** w regionie macierzystym. Dysk startowy i osobny dysk danych wliczają się do wspólnego limitu 200 GB. Na dysku danych zamontowanym jako `/srv/erti-data` umieść SQLite i materiały. SQLite jest częścią Pythona i nie wymaga osobnego dostawcy bazy.
-
-1. Skopiuj pliki aplikacji na maszynę, np. do `/opt/erti-pocket`. Uruchom ją jako użytkownik bez uprawnień administratora przez usługę systemd z automatycznym restartem. Polecenie usługi: `python3 /opt/erti-pocket/server.py --host 127.0.0.1 --port 3000 --state-dir /srv/erti-data --secure-cookie`.
-2. Skieruj nazwę DNS na serwer. Może to być istniejąca domena lub darmowa subdomena z [Duck DNS](https://www.duckdns.org/). Otwórz porty 80 i 443 i ustaw Caddy jako reverse proxy do `127.0.0.1:3000`. [Automatyczny HTTPS w Caddy](https://caddyserver.com/docs/automatic-https).
-3. Regularnie pobieraj prywatny plik ZIP na własne urządzenie. Dysk zachowuje dane po restarcie i ponownym wdrożeniu aplikacji. Kopia poza Oracle pozwala odtworzyć bazę, jeśli instancja lub konto zostaną wygaszone.
-
-Mogą wystąpić braki darmowej pojemności w regionie. Oracle może odzyskać nieaktywną instancję, więc plan nie gwarantuje ciągłej dostępności. Pozostań przy zasobach Always Free i nie przechodź na płatny plan. Oracle może wymagać karty do weryfikacji konta. [Zasoby Always Free](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) · [FAQ Oracle](https://www.oracle.com/cloud/free/faq/).
+[Porównanie dostawców i uruchomienie Supabase Free + Render Free](HOSTING.md).
+Lokalnie aplikacja używa SQLite, a na hostingu PostgreSQL i prywatnego Supabase Storage.

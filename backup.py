@@ -10,7 +10,7 @@ from contextlib import closing
 from zipfile import ZIP_DEFLATED, ZipFile, BadZipFile
 
 from atlas import PLACE_COLUMNS, REGIONS
-from studio_store import TAGS, PUBLIC_PHOTOS, UPLOAD_LIMIT, content_bytes, file_format, initialize, connect
+from studio_store import MIME, TAGS, PUBLIC_PHOTOS, UPLOAD_LIMIT, content_bytes, file_format, initialize, connect
 
 TABLES = {
     "meta": ("key", "value"),
@@ -25,14 +25,18 @@ MANIFEST_LIMIT = 24 * 1024**2
 
 
 def make_backup(db, destination):
+    hosted = getattr(db, "hosted", False)
     db.execute("BEGIN")
+    if hosted:
+        db.execute("SELECT pg_advisory_xact_lock_shared(711329115)")
     document = {"version": 1, "tables": {}}
     try:
         with ZipFile(destination, "w", allowZip64=True) as archive:
             for table, columns in TABLES.items():
-                document["tables"][table] = [list(row) for row in db.execute(f"SELECT {','.join(columns)} FROM {table}")]
+                document["tables"][table] = [[row[column] for column in columns]
+                                              for row in db.execute(f"SELECT {','.join(columns)} FROM {table}")]
             for media in db.execute("SELECT * FROM media"):
-                archive.writestr(f"media/{media['id']}", content_bytes(media))
+                archive.writestr(f"media/{media['id']}", content_bytes(media, db))
             archive.writestr("erti-pocket.json", json.dumps(document, ensure_ascii=False), compress_type=ZIP_DEFLATED)
     finally:
         db.rollback()
@@ -100,6 +104,8 @@ def restore_backup(db, source):
                         insert_rows(staged, table, (*columns, "data"), [(*row, raw)])
                         used.add(entry)
                 required(used == names)
+            if getattr(db, "hosted", False):
+                return restore_hosted(db, path)
             with db:
                 db.execute("ATTACH DATABASE ? AS restored", (path,))
                 db.execute("BEGIN IMMEDIATE")
@@ -110,3 +116,23 @@ def restore_backup(db, source):
                     db.execute(f"INSERT INTO main.{table} ({names}) SELECT {names} FROM restored.{table}")
     except (BadZipFile, KeyError, TypeError, OverflowError, sqlite3.IntegrityError, NotImplementedError, RuntimeError, zlib.error, EOFError) as error:
         raise ValueError("Kopia Erti Pocket jest uszkodzona lub ma nieobsługiwany format.") from error
+
+
+def restore_hosted(db, staged_path):
+    with closing(connect(staged_path)) as staged, db:
+        db.begin_write()
+        db.execute("""INSERT INTO media_cleanup SELECT storage_key FROM media
+                    WHERE storage_key IS NOT NULL ON CONFLICT DO NOTHING""")
+        for table in reversed(TABLES):
+            db.execute(f"DELETE FROM {table}")
+        for table, columns in TABLES.items():
+            cursor = staged.execute(f"SELECT {','.join(columns)}{',data' if table == 'media' else ''} FROM {table}")
+            if table == "media":
+                for row in cursor:
+                    key = db.upload(row["data"], MIME[row["ext"]])
+                    insert_rows(db, table, (*columns, "storage_key"), [(*[row[column] for column in columns], key)])
+            else:
+                insert_rows(db, table, columns, ([row[column] for column in columns] for row in cursor))
+        for table in ("places", "trips", "days"):
+            db.execute(f"""SELECT setval(pg_get_serial_sequence('erti.{table}', 'id'),
+                       COALESCE(MAX(id), 1), COUNT(*) > 0) FROM {table}""")

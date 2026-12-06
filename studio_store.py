@@ -42,6 +42,8 @@ BASE = Path(__file__).resolve().parent
 
 
 def connect(path):
+    if hasattr(path, "connect"):
+        return path.connect()
     db = sqlite3.connect(path)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys=ON")
@@ -81,23 +83,23 @@ def initialize(path, demo):
         db.execute("""CREATE TABLE IF NOT EXISTS geocode_cache (
             query TEXT PRIMARY KEY, expires INTEGER NOT NULL, payload TEXT NOT NULL
         )""")
-        if demo and db.execute("INSERT OR IGNORE INTO meta VALUES ('demo-seeded','1')").rowcount:
+        if demo and db.execute("INSERT INTO meta VALUES ('demo-seeded','1') ON CONFLICT DO NOTHING").rowcount:
             demo_id = seed_demo(db)
             db.execute("INSERT INTO meta VALUES ('demo-trip',?)", (str(demo_id),))
 
 
 def new_trip(db, name):
     return db.execute(
-        "INSERT INTO trips (token,name) VALUES (?,?)", (secrets.token_urlsafe(27), name)
-    ).lastrowid
+        "INSERT INTO trips (token,name) VALUES (?,?) RETURNING id", (secrets.token_urlsafe(27), name)
+    ).fetchone()["id"]
 
 
 def new_day(db, trip_id, name):
     return db.execute("""
         INSERT INTO days (trip_id,sort,name) VALUES (
             ?, (SELECT COALESCE(MAX(sort),0)+1 FROM days WHERE trip_id=?), ?
-        )
-    """, (trip_id, trip_id, name)).lastrowid
+        ) RETURNING id
+    """, (trip_id, trip_id, name)).fetchone()["id"]
 
 
 def seed_demo(db):
@@ -109,9 +111,9 @@ def seed_demo(db):
     place_ids = []
     for (name, category, lat, lng, photo), region in zip(rows, ("Tbilisi", "Mccheta-Mtianetia", "Kachetia")):
         place_id = db.execute(
-            "INSERT INTO places (name,category,latitude,longitude,country,region) VALUES (?,?,?,?,?,?)",
+            "INSERT INTO places (name,category,latitude,longitude,country,region) VALUES (?,?,?,?,?,?) RETURNING id",
             (name, category, lat, lng, "GE", region),
-        ).lastrowid
+        ).fetchone()["id"]
         db.execute(
             "INSERT INTO media (id,place_id,kind,ext,name,demo_name) VALUES (?,?,?,?,?,?)",
             (secrets.token_hex(16), place_id, "photo", "webp", name, photo),
@@ -188,7 +190,9 @@ def authorized_media(db, trip_id, file):
     """, (key, ext, trip_id)).fetchone()
 
 
-def content_bytes(media):
+def content_bytes(media, db=None):
+    if db is not None and getattr(db, "hosted", False) and media["storage_key"]:
+        return db.storage.download(media["storage_key"])[2]
     if media["data"] is not None:
         return media["data"]
     if media["demo_name"] in PUBLIC_PHOTOS:

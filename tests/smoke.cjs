@@ -28,7 +28,9 @@ function wavFixture() {
 }
 
 function launchServer(dir) {
-  const server = spawn('python3', ['server.py', '--port', '0', '--state-dir', dir, '--demo'], {
+  const command = process.env.ERTI_TEST_HOSTED ? ['tests/serve_hosted.py', dir] :
+    ['server.py', '--port', '0', '--state-dir', dir, '--demo'];
+  const server = spawn('python3', command, {
     cwd: root, env: { ...process.env, ERTI_STUDIO_PASSWORD: password },
   });
   const origin = new Promise((resolve, reject) => {
@@ -63,6 +65,7 @@ async function makeTrip(page, name) {
   let browser;
   try {
     const base = await origin;
+    assert.equal((await fetch(base + '/healthz')).status, 200);
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
     const author = await browser.newContext({ viewport: { width: 1440, height: 980 } });
     const studio = await author.newPage();
@@ -247,7 +250,11 @@ async function makeTrip(page, name) {
     console.log('PASS kopia: eksport ZIP, odrzucenie uszkodzonej kopii i przywrócenie wyprawy oraz plików.');
   } finally {
     await browser?.close();
-    server.kill();
+    if (server.exitCode === null && server.signalCode === null) {
+      const exited = new Promise(resolve => server.once('exit', resolve));
+      server.kill();
+      await exited;
+    }
     await rm(dir, { recursive: true, force: true });
   }
 })().catch(error => {

@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: erti-pocket
+    runtime: python
+    plan: free
+    region: frankfurt
+    buildCommand: python -m pip install -r requirements-hosted.txt
+    startCommand: python server.py --host 0.0.0.0 --secure-cookie
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.14
+      - key: ERTI_DATABASE_URL
+        sync: false
+      - key: ERTI_SUPABASE_URL
+        sync: false
+      - key: ERTI_SUPABASE_SECRET_KEY
+        sync: false
+      - key: ERTI_STUDIO_PASSWORD
+        generateValue: true
+      - key: ERTI_REQUIRE_HOSTED
+        value: "1"
