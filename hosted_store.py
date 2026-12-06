@@ -11,6 +11,7 @@ from urllib.request import Request, urlopen
 
 log = logging.getLogger(__name__)
 BUCKET = "erti-media"
+SUPABASE_CA = Path(__file__).resolve().parent / "certs" / "supabase-prod-ca-2021.crt"
 
 
 class HostedUnavailable(RuntimeError):
@@ -71,7 +72,8 @@ class HostedDatabase:
         self.storage = storage
         self.options = options or {
             "sslmode": "verify-full",
-            "sslrootcert": os.environ.get("ERTI_DB_CA", "/etc/ssl/certs/ca-certificates.crt"),
+            "sslrootcert": os.environ.get("ERTI_DB_CA") or str(SUPABASE_CA),
+            "gssencmode": "disable",  # Require TLS even if libpq has GSS credentials.
         }
 
     @classmethod

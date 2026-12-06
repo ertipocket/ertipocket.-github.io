@@ -17,13 +17,18 @@ Pule Render zależą także od planu przestrzeni roboczej. Wyczerpanie transferu
 
 ## Uruchomienie
 
-1. **Supabase.** Utwórz projekt w organizacji **Free**. W oknie **Connect** skopiuj adres **Session pooler** (port 5432, zgodny z IPv4) i uzupełnij hasło bazy. Z ustawień projektu skopiuj też adres projektu `https://<identyfikator>.supabase.co` i klucz serwerowy **Secret API key** (`sb_secret_…`). Nie używaj klucza publicznego. Jeśli weryfikacja certyfikatu poolera wymaga dedykowanego CA, dodaj certyfikat jako plik tajny w Render i ustaw `ERTI_DB_CA` na jego ścieżkę, np. `/etc/secrets/supabase-ca.crt`.
+1. **Supabase.** Utwórz projekt w organizacji **Free**. W oknie **Connect** skopiuj adres **Session pooler** (port 5432, zgodny z IPv4) i uzupełnij hasło bazy. Z ustawień projektu skopiuj też adres projektu `https://<identyfikator>.supabase.co` i klucz serwerowy **Secret API key** (`sb_secret_…`). Nie używaj klucza publicznego. Aplikacja używa dołączonego publicznego certyfikatu CA Supabase i `sslmode=verify-full` (weryfikuje certyfikat i nazwę hosta). Nie dodawaj certyfikatu do samego URI ani nie zmieniaj trybu SSL.
 2. **Render.** Wybierz **New → Blueprint** i wskaż repozytorium z plikami wdrożenia. Podaj adres Session pooler jako `ERTI_DATABASE_URL`, adres projektu jako `ERTI_SUPABASE_URL` i klucz serwerowy jako `ERTI_SUPABASE_SECRET_KEY`. Sprawdź, czy podsumowanie tworzy wyłącznie jedną usługę **Free**. Blueprint sam ustawia konfigurację HTTPS i generuje `ERTI_STUDIO_PASSWORD`. Sekrety pozostają w ustawieniach Render.
 3. **Studio.** Otwórz otrzymany adres `onrender.com/studio/` i zaloguj się hasłem dostępnym w **Environment** usługi. Przy przenoszeniu treści wybierz w poprzednim Studio **Kopia bazy → Pobierz kopię ZIP**, a w nowym Studio zaimportuj plik. Baza odtworzy przypisania i tokeny. Skopiuj linki uczestników z nowego adresu. Jeżeli przy odtwarzaniu istniejącej bazy darmowy zasobnik jest prawie pełny, użyj nowego projektu Free, by mieć miejsce na zapis kopii przed zastąpieniem danych.
 
 Panel nadal autoryzuje żądania na serwerze i używa ciasteczka `HttpOnly`, `Secure` oraz tokenów CSRF. Supabase Auth nie jest potrzebny dla obecnego jednego konta autorskiego. PostgreSQL używa schematu `erti`, a zasobnik `erti-media` musi pozostać prywatny. Baza i pliki nie zależą od dysku Render. Sesje autorskie są w pamięci procesu, więc restart lub wybudzenie może wymagać ponownego logowania.
 
 Lokalne uruchomienie nadal korzysta z SQLite. Test dla PostgreSQL z lokalnym magazynem zastępczym: `python3 -m pip install -r requirements-hosted.txt pgserver`, a następnie `ERTI_TEST_HOSTED=1 node tests/smoke.cjs` po instalacji Playwright zgodnie z README.
+
+## Certyfikat PostgreSQL
+Domyślny plik `certs/supabase-prod-ca-2021.crt` pochodzi z [dystrybucji Supabase](https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt). Odcisk SHA-256: `80:70:25:AD:50:D4:ED:21:9D:2C:9C:7D:29:9C:00:4F:82:4E:B0:0C:F7:F6:5A:FE:F6:07:D0:7B:72:E6:CA:FA`. Jest to publiczny certyfikat CA, nie klucz prywatny. W razie rotacji pobierz aktualny certyfikat z **Supabase → Database → Settings → SSL Configuration**, dodaj go jako plik w Render i wskaż ścieżkę przez `ERTI_DB_CA`, np. `/etc/secrets/supabase-ca.crt`. Nie zastępuj certyfikatu plikiem odebranym od niezaufanego serwera.
+
+Po wdrożeniu sprawdź `/healthz` (odpowiedź `200 ok`) i `/studio/` (formularz logowania; ten adres wykonuje połączenie z bazą). Inicjalizacja PostgreSQL i magazynu odbywa się przed uruchomieniem serwera HTTP.
 
 ## Dokumentacja dostawców
 
