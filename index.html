@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#193a30">
+  <meta name="description" content="Erti Pocket — kieszonkowy program wyprawy po Gruzji.">
+  <meta name="robots" content="noindex,nofollow">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./assets/icon-192.png">
+  <link rel="apple-touch-icon" href="./assets/icon-192.png">
+  <link rel="stylesheet" href="./vendor/leaflet.css">
+  <link rel="stylesheet" href="./styles.css">
+  <title>Erti Pocket — Program wyprawy</title>
+  <script defer src="./vendor/leaflet.js"></script>
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Przejdź do treści</a>
+  <header class="topbar">
+    <div class="wrap top-inner">
+      <a class="brand" href="#program" aria-label="Erti Pocket — program wyprawy">
+        <span class="brand-mark" data-icon="mountain"></span>
+        <span>Erti <em>Pocket</em><small>PRZEWODNIK PO GRUZJI</small></span>
+      </a>
+      <nav aria-label="Menu główne">
+        <a href="#program"><span data-icon="calendar"></span>Program</a>
+        <a href="#mapa"><span data-icon="map"></span>Mapa</a>
+      </nav>
+      <button class="offline-pill" id="offline-button" type="button" aria-haspopup="dialog"><span class="status-dot"></span><span id="offline-label">Zapisz offline</span></button>
+    </div>
+  </header>
+  <main id="main" class="wrap" tabindex="-1">
+    <p class="panel loading" role="status">Wczytuję program wyprawy…</p>
+  </main>
+  <footer class="wrap footer">
+    <span>Erti Pocket <span class="footer-divider">·</span> Gruzja, krok po kroku.</span>
+    <span><a class="plain" href="https://commons.wikimedia.org/wiki/File:Gergeti_Trinity_Church,_Mountain_pasture,_Georgia.jpg">Okładka: Vyacheslav Argenberg</a> · <a class="plain" href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></span>
+  </footer>
+  <dialog id="modal" aria-labelledby="modal-title">
+    <div class="dialog-inner">
+      <button class="icon-button close-dialog" type="button" aria-label="Zamknij"><span data-icon="close"></span></button>
+      <h2 id="modal-title"></h2>
+      <div id="modal-content"></div>
+    </div>
+  </dialog>
+</body>
+</html>

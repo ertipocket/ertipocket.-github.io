@@ -1,0 +1,16 @@
+{
+  "id": "./",
+  "name": "Erti Pocket — Przewodnik po Gruzji",
+  "short_name": "Erti Pocket",
+  "description": "Program wyprawy, audioprzewodnik i mapa Gruzji w kieszeni.",
+  "lang": "pl",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f9f7ef",
+  "theme_color": "#193a30",
+  "icons": [
+    { "src": "./assets/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
