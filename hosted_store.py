@@ -97,8 +97,23 @@ class HostedDatabase:
             except Exception:
                 conn.close()
                 raise
-        except psycopg.OperationalError:
-            raise HostedUnavailable("Baza Supabase jest niedostępna.") from None
+        except psycopg.OperationalError as error:
+            detail = str(error).lower()
+            categories = (
+                ("password authentication failed", "password authentication failed"),
+                ("tenant or user not found", "pooler tenant or user not found"),
+                ("certificate verify failed", "TLS certificate verification failed"),
+                ("certificate", "TLS certificate error"),
+                ("could not translate host name", "DNS resolution failed"),
+                ("timeout", "connection timeout"),
+                ("connection refused", "connection refused"),
+                ("network is unreachable", "network unreachable"),
+                ("too many connections", "connection limit reached"),
+                ("invalid connection", "invalid connection configuration"),
+            )
+            reason = next((label for marker, label in categories if marker in detail), "unclassified operational error")
+            log.error("Supabase Postgres connection failed: %s", reason)
+            raise HostedUnavailable("Baza Supabase jest niedostępna: " + reason) from None
         return HostedConnection(conn, self.storage)
 
     def initialize(self):
