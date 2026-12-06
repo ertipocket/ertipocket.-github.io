@@ -5,6 +5,8 @@ import secrets
 import sqlite3
 from pathlib import Path
 
+from atlas import PLACE_COLUMNS, REGIONS, description_html
+
 TAGS = {
     "church": ("⛪", "Świątynia", "#8057a2"),
     "castle": ("🏰", "Twierdza", "#b8642e"),
@@ -72,6 +74,13 @@ def initialize(path, demo):
             demo_name TEXT, data BLOB
         );
         """)
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(places)")}
+        for name, declaration in PLACE_COLUMNS.items():
+            if name not in columns:
+                db.execute(f"ALTER TABLE places ADD COLUMN {name} {declaration}")
+        db.execute("""CREATE TABLE IF NOT EXISTS geocode_cache (
+            query TEXT PRIMARY KEY, expires INTEGER NOT NULL, payload TEXT NOT NULL
+        )""")
         if demo and db.execute("INSERT OR IGNORE INTO meta VALUES ('demo-seeded','1')").rowcount:
             demo_id = seed_demo(db)
             db.execute("INSERT INTO meta VALUES ('demo-trip',?)", (str(demo_id),))
@@ -98,10 +107,10 @@ def seed_demo(db):
         ("Sighnaghi", "wine", 41.6180, 45.9210, "kakheti.webp"),
     ]
     place_ids = []
-    for name, category, lat, lng, photo in rows:
+    for (name, category, lat, lng, photo), region in zip(rows, ("Tbilisi", "Mccheta-Mtianetia", "Kachetia")):
         place_id = db.execute(
-            "INSERT INTO places (name,category,latitude,longitude) VALUES (?,?,?,?)",
-            (name, category, lat, lng),
+            "INSERT INTO places (name,category,latitude,longitude,country,region) VALUES (?,?,?,?,?,?)",
+            (name, category, lat, lng, "GE", region),
         ).lastrowid
         db.execute(
             "INSERT INTO media (id,place_id,kind,ext,name,demo_name) VALUES (?,?,?,?,?,?)",
@@ -158,7 +167,12 @@ def guide_for(db, trip):
                 }
                 for asset in media_for(db, key)
             ]
-            places[key] = dict(row) | {"icon": icon, "label": label, "color": color, "media": media}
+            visible = ("id", "name", "category", "description", "latitude", "longitude", "local_name", "region")
+            places[key] = {field: row[field] for field in visible} | {
+                "description_html": description_html(row["description"], row["description_format"]),
+                "country": REGIONS.get(row["country"], ("",))[0],
+                "icon": icon, "label": label, "color": color, "media": media,
+            }
     return {"name": trip["name"], "days": days, "places": places}
 
 
@@ -175,9 +189,11 @@ def authorized_media(db, trip_id, file):
 
 
 def content_bytes(media):
+    if media["data"] is not None:
+        return media["data"]
     if media["demo_name"] in PUBLIC_PHOTOS:
         return (BASE / "assets" / media["demo_name"]).read_bytes()
-    return media["data"]
+    raise ValueError("Brakuje danych pliku.")
 
 
 def file_format(data, kind):

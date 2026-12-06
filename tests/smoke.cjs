@@ -83,31 +83,63 @@ async function makeTrip(page, name) {
     assert.equal((await author.request.post(base + '/studio/trip/new', { form: { name: 'Brak CSRF' } })).status(), 403);
 
     await studio.getByRole('link', { name: 'Atlas Erti', exact: true }).click();
-    await studio.getByLabel('Nazwa miejsca').fill('Punkt testowy');
-    await studio.getByLabel('Kategoria pinezki').selectOption('cave');
-    await studio.getByLabel('Szerokość geograficzna').fill('41.72');
-    await studio.getByLabel('Długość geograficzna').fill('44.78');
+    const create = studio.locator('form[action="/studio/place/new"]');
+    await create.getByLabel('Nazwa miejsca').fill('Punkt testowy');
+    await create.getByLabel('Nazwa gruzińska lub ormiańska').fill('თბილისი');
+    await create.getByLabel('Kraj').selectOption('GE');
+    await create.getByLabel('Region').selectOption('Tbilisi');
+    await create.getByLabel('Kategoria pinezki').selectOption('cave');
+    await studio.route('**/studio/geocode?**', route => route.fulfill({ json: [
+      { label: 'Punkt mapy testowy', latitude: 41.72, longitude: 44.78 },
+    ] }));
+    await author.route('https://tile.openstreetmap.org/**', route => route.abort());
+    await create.getByLabel('Miejscowość lub zabytek').fill('Tbilisi');
+    await create.getByRole('button', { name: 'Szukaj na mapie' }).click();
+    await create.getByRole('button', { name: 'Punkt mapy testowy' }).click();
+    assert.equal(await create.getByLabel('Szerokość geograficzna').inputValue(), '41.720000');
+    await create.locator('[data-atlas-map]').click({ position: { x: 100, y: 120 } });
+    assert.notEqual(await create.getByLabel('Szerokość geograficzna').inputValue(), '41.720000');
+    await create.getByLabel('Szerokość geograficzna').fill('41.72');
+    await create.getByLabel('Długość geograficzna').fill('44.78');
+    await create.getByLabel('Źródła historyczne', { exact: false }).fill('Prywatny rękopis testowy');
     await studio.getByLabel('Opis', { exact: true }).fill('Pierwsza wersja testowa.');
-    await studio.getByRole('button', { name: 'Dodaj miejsce' }).click();
-    await studio.getByRole('heading', { name: 'Punkt testowy' }).waitFor();
-    await studio.getByLabel('Opis', { exact: true }).fill('Zmieniony opis testowy <b>jako tekst</b>.');
-    await studio.getByRole('button', { name: 'Zapisz zmiany' }).click();
     const photo = await readFile(join(root, 'assets', 'icon-192.png'));
-    await studio.getByLabel('Zdjęcie (JPG, PNG, WebP)').setInputFiles({
+    await create.getByLabel('Zdjęcia', { exact: true }).setInputFiles([
+      { name: 'pierwsze.png', mimeType: 'image/png', buffer: photo },
+      { name: 'drugie.png', mimeType: 'image/png', buffer: photo },
+    ]);
+    await create.getByLabel('Nagrania', { exact: true }).setInputFiles([
+      { ...wavFixture(), name: 'nagranie-pierwsze.wav' },
+      { ...wavFixture(), name: 'nagranie-drugie.wav' },
+    ]);
+    await create.getByRole('button', { name: 'Dodaj miejsce' }).click();
+    await studio.getByRole('heading', { name: 'Punkt testowy' }).waitFor();
+    assert.equal(await studio.locator('.asset-row img').count(), 2);
+    assert.equal(await studio.locator('.asset-row audio').count(), 2);
+    await studio.getByLabel('Opis', { exact: true }).fill('## Śródtytuł\n\n**Wyróżniony** [link](https://example.org)\n\nZmieniony opis testowy <b>jako tekst</b>.');
+    await studio.getByRole('button', { name: 'Zapisz zmiany' }).click();
+    await studio.getByLabel('Zdjęcie (JPG, PNG, WebP)').filter({ visible: true }).first().setInputFiles({
       name: 'test.png', mimeType: 'image/png', buffer: photo,
     });
-    await studio.getByLabel('Tekst alternatywny zdjęcia').fill('Zdjęcie testowe');
+    await studio.locator('form[action$="/photo"]').getByLabel('Tekst alternatywny zdjęcia').fill('Zdjęcie testowe');
     await studio.getByRole('button', { name: 'Dodaj zdjęcie' }).click();
-    await studio.getByLabel('Nagranie (MP3, WAV, OGG, M4A)').setInputFiles(wavFixture());
-    await studio.getByLabel('Tytuł nagrania').fill('Próba nagrania');
+    const uploadAudio = studio.locator('form[action$="/audio"]');
+    await uploadAudio.getByLabel('Nagranie (MP3, WAV, OGG, M4A)').setInputFiles(wavFixture());
+    await uploadAudio.getByLabel('Tytuł nagrania').fill('Próba nagrania');
     await studio.getByRole('button', { name: 'Dodaj nagranie' }).click();
-    const uploaded = studio.locator('.asset-row').filter({ has: studio.locator('audio') });
+    const uploaded = studio.locator('.asset-row').filter({ has: studio.locator('audio') }).last();
     await uploaded.getByLabel('Tytuł nagrania').fill('Własne nagranie testowe');
     await uploaded.getByRole('button', { name: 'Zapisz nazwę' }).click();
     await uploaded.getByLabel('Nagranie (MP3, WAV, OGG, M4A)').setInputFiles(wavFixture());
     await uploaded.getByRole('button', { name: 'Zastąp plik' }).click();
     assert.equal(await uploaded.getByLabel('Tytuł nagrania').inputValue(), 'Własne nagranie testowe');
-    console.log('PASS Studio: logowanie, formularze i Atlas z własnym zdjęciem oraz nagraniem.');
+    await studio.getByRole('link', { name: 'Atlas Erti', exact: true }).last().click();
+    await studio.getByLabel('Szukaj w Atlasie').fill('თბილისი');
+    await studio.locator('.atlas-filters').getByLabel('Kraj').selectOption('GE');
+    await studio.locator('.atlas-filters').getByLabel('Region').selectOption('Tbilisi');
+    await studio.getByRole('button', { name: 'Filtruj' }).click();
+    assert.equal(await studio.locator('.studio-list li').count(), 1);
+    console.log('PASS Studio: logowanie, pinezka, filtrowanie, wieloplikowe zdjęcia oraz własne nagranie.');
 
     await makeTrip(studio, 'Wyprawa Alfa');
     await studio.getByLabel('Nazwa dnia (opcjonalna)').fill('Rano');
@@ -133,11 +165,13 @@ async function makeTrip(page, name) {
     const guest = await browser.newContext(devices['iPhone 13']);
     assert.equal((await guest.request.get(base + '/studio/atlas')).status(), 401);
     const alphaGuide = await (await guest.request.get(alpha + 'guide.json')).json();
+    assert.equal(JSON.stringify(alphaGuide).includes('Prywatny rękopis testowy'), false);
+    assert.equal(JSON.stringify(alphaGuide).includes('historical_sources'), false);
     const betaGuide = await (await guest.request.get(beta + 'guide.json')).json();
     assert.deepEqual(Object.values(alphaGuide.places).map(place => place.name), ['Abanotubani', 'Punkt testowy']);
     assert.deepEqual(Object.values(betaGuide.places).map(place => place.name), ['Sighnaghi']);
     const ownAudio = Object.values(alphaGuide.places).find(place => place.name === 'Punkt testowy')
-      .media.find(media => media.kind === 'audio').path;
+      .media.find(media => media.name === 'Własne nagranie testowe').path;
     assert.equal((await guest.request.get(new URL(ownAudio, beta).href)).status(), 404);
     assert.equal((await guest.request.get(new URL(ownAudio, alpha).href, { headers: { Range: 'bytes=100-199' } })).status(), 206);
 
@@ -158,6 +192,8 @@ async function makeTrip(page, name) {
     await page.locator('.erti-marker[aria-label="Punkt testowy"]').click();
     await page.getByRole('heading', { name: 'Punkt testowy' }).waitFor();
     await page.getByText('Zmieniony opis testowy <b>jako tekst</b>.').waitFor();
+    await page.getByRole('heading', { name: 'Śródtytuł' }).waitFor();
+    assert.equal(await page.getByRole('link', { name: 'link', exact: true }).getAttribute('href'), 'https://example.org');
     assert(tileRequests.length > 0);
     await page.getByRole('button', { name: 'Zamknij', exact: true }).click();
 
@@ -172,9 +208,9 @@ async function makeTrip(page, name) {
     const dialog = page.getByRole('dialog');
     await dialog.getByText('Zmieniony opis testowy <b>jako tekst</b>.').waitFor();
     assert(await dialog.getByRole('img', { name: 'Zdjęcie testowe' }).evaluate(img => img.decode().then(() => img.naturalWidth > 0)));
-    const audio = dialog.locator('audio');
+    const audio = dialog.locator('audio[aria-label="Własne nagranie testowe"]');
     await audio.evaluate(node => { node.play().catch(() => {}); });
-    await page.waitForFunction(() => document.querySelector('audio').currentTime > 0.1);
+    await page.waitForFunction(() => document.querySelector('audio[aria-label="Własne nagranie testowe"]').currentTime > 0.1);
     const range = await page.evaluate(async path => {
       const response = await fetch(path, { headers: { Range: 'bytes=100-199' } });
       return [response.status, (await response.arrayBuffer()).byteLength];
@@ -186,9 +222,29 @@ async function makeTrip(page, name) {
     studio.once('dialog', message => message.accept());
     await studio.getByRole('button', { name: 'Zmień link' }).click();
     assert.equal((await guest.request.get(beta)).status(), 404);
+    await studio.getByRole('link', { name: 'Kopia bazy' }).click();
+    const backupResponse = await author.request.get(base + '/studio/backup/export');
+    assert.equal(backupResponse.status(), 200);
+    const backup = await backupResponse.body();
+    assert.equal(backup.subarray(0, 2).toString(), 'PK');
+    assert.equal((await guest.request.get(base + '/studio/backup/export')).status(), 401);
+    await makeTrip(studio, 'Wyprawa po wykonaniu kopii');
+    await studio.getByRole('link', { name: 'Kopia bazy' }).click();
+    await studio.getByLabel('Kopia ZIP').setInputFiles({ name: 'kopie.zip', mimeType: 'application/zip', buffer: Buffer.from('not a zip') });
+    await studio.getByRole('checkbox').check();
+    await studio.getByRole('button', { name: 'Odtwórz bazę' }).click();
+    await studio.getByText('Kopia Erti Pocket jest uszkodzona lub ma nieobsługiwany format.').waitFor();
+    await studio.getByLabel('Kopia ZIP').setInputFiles({ name: 'kopie.zip', mimeType: 'application/zip', buffer: backup });
+    await studio.getByRole('button', { name: 'Odtwórz bazę' }).click();
+    await studio.getByText('Odtworzono bazę wraz z materiałami.').waitFor();
+    assert.equal((await guest.request.get(new URL(ownAudio, alpha).href)).status(), 200);
+    await studio.getByRole('link', { name: 'Wyprawy', exact: true }).click();
+    assert.equal(await studio.getByText('Wyprawa po wykonaniu kopii').count(), 0);
+    assert.equal(await studio.getByText('Wyprawa Alfa', { exact: true }).count(), 1);
     await studio.getByRole('button', { name: 'Wyloguj' }).click();
     assert.equal((await author.request.get(base + '/studio/atlas')).status(), 401);
-    console.log('PASS uczestnik: osobne wyprawy, chronione media, pinezki OSM, zapis i odtwarzanie offline.');
+    console.log('PASS uczestnik: izolacja wypraw, pinezki OSM, formatowanie, odtwarzanie offline.');
+    console.log('PASS kopia: eksport ZIP, odrzucenie uszkodzonej kopii i przywrócenie wyprawy oraz plików.');
   } finally {
     await browser?.close();
     server.kill();

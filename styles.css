@@ -165,3 +165,26 @@ dialog::backdrop { background: #10251dc4; }
   .footer { align-items: start; }
   .footer a { text-align: right; }
 }
+.atlas-grid { grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); }
+.atlas-filters { padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.studio-list .atlas-place-name { display: grid; text-align: left; color: var(--ink); font-size: 15px; }
+.atlas-place-name small { color: var(--muted); font-size: 11px; }
+.atlas-location { border: 1px solid var(--border); padding: 14px; border-radius: 9px; margin: 15px 0; min-width: 0; }
+.atlas-location legend, .rich-editor > label { font-weight: 700; }
+.atlas-map { height: min(41vh, 360px); min-height: 235px; border: 1px solid var(--border); border-radius: 8px; background: #e8eee1; margin: 8px 0 12px; }
+.atlas-map.leaflet-container { cursor: crosshair; }
+.map-search-results { list-style: none; display: grid; gap: 5px; padding: 0; margin: 0; }
+.map-search-results button { text-align: left; justify-content: start; width: 100%; }
+.rich-editor { margin-bottom: 14px; }
+.editor-tools { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0; }
+.editor-tools .button { padding: 6px 10px; }
+.rich-editor textarea { width: 100%; padding: 10px; border: 1px solid #aaa99a; border-radius: 7px; color: var(--ink); background: var(--surface); resize: vertical; font: inherit; }
+.rich-description { overflow-wrap: anywhere; }
+.rich-description h3, .rich-description h4 { margin: 15px 0 8px; }
+.rich-description p { margin-bottom: 10px; }
+.local-name { margin-bottom: 4px; font-size: 17px; }
+.backup-confirm { display: flex; gap: 8px; align-items: start; }
+@media (max-width: 650px) {
+  .atlas-grid { grid-template-columns: 1fr; }
+  .studio nav a { font-size: 12px; }
+}

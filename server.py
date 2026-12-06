@@ -7,6 +7,8 @@ import math
 import os
 import re
 import secrets
+import shutil
+import tempfile
 import time
 from collections import deque
 from contextlib import closing
@@ -19,6 +21,9 @@ from threading import Lock
 from urllib.parse import parse_qs, urlsplit
 
 import studio_views as views
+from atlas import REGIONS
+from backup import MAX_BYTES, make_backup, restore_backup
+from geocoder import lookup
 from studio_store import (
     BASE, MIME, TAGS, UPLOAD_LIMIT, authorized_media, connect, content_bytes,
     file_format, guide_for, initialize, new_day, new_trip,
@@ -27,6 +32,8 @@ from studio_store import (
 PUBLIC = {
     "styles.css": ("styles.css", "text/css"),
     "studio.js": ("studio.js", "text/javascript"),
+    "leaflet.js": ("vendor/leaflet.js", "text/javascript"),
+    "leaflet.css": ("vendor/leaflet.css", "text/css"),
     "icon-192.png": ("assets/icon-192.png", "image/png"),
 }
 PWA = {
@@ -64,9 +71,15 @@ def place_fields(values):
         lat, lng = float(lat), float(lng)
         if not math.isfinite(lat) or not math.isfinite(lng) or abs(lat) > 90 or abs(lng) > 180:
             raise ValueError("Sprawdź zakres współrzędnych geograficznych.")
+    country = values.get("country", "")
+    region = values.get("region", "")
+    if country not in ("", *REGIONS) or region and region not in REGIONS.get(country, ("", ()))[1]:
+        raise ValueError("Wybierz region należący do wybranego kraju.")
     return (
         form_text(values, "name", 120, True), category, form_text(values, "description", 16000),
         lat if lat != "" else None, lng if lng != "" else None,
+        form_text(values, "local_name", 120), country, region,
+        form_text(values, "historical_sources", 16000),
     )
 
 
@@ -140,7 +153,13 @@ class Handler(BaseHTTPRequestHandler):
                 headers["Content-Range"] = f"bytes */{whole}"
         self.send_response(status)
         self.send_header("Content-Type", mime + ("; charset=utf-8" if mime.startswith("text/") or "json" in mime else ""))
-        self.send_header("Content-Length", str(len(body)))
+        streaming = hasattr(body, "read")
+        if streaming:
+            length = body.seek(0, os.SEEK_END)
+            body.seek(0)
+        else:
+            length = len(body)
+        self.send_header("Content-Length", str(length))
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "strict-origin")
         self.send_header("X-Robots-Tag", "noindex, nofollow")
@@ -156,7 +175,10 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command != "HEAD" and body:
             try:
-                self.wfile.write(body)
+                if streaming:
+                    shutil.copyfileobj(body, self.wfile)
+                else:
+                    self.wfile.write(body)
             except (BrokenPipeError, ConnectionResetError):
                 pass
 
@@ -231,7 +253,16 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/studio/", "/studio/login"):
             return self.response(200, views.dashboard(db, key))
         if path == "/studio/atlas":
-            return self.response(200, views.atlas_view(db, key))
+            return self.response(200, views.atlas_view(db, key, self.query()))
+        if path == "/studio/backup":
+            return self.response(200, views.backup_view(key))
+        if path == "/studio/backup/export":
+            with tempfile.TemporaryFile() as output:
+                make_backup(db, output)
+                filename = time.strftime("Erti-Pocket-%Y-%m-%d.zip")
+                return self.response(200, output, "application/zip", {"Content-Disposition": f'attachment; filename="{filename}"'})
+        if path == "/studio/geocode":
+            return self.geocode(db)
         trip = re.fullmatch(r"/studio/trip/(\d{1,15})", path)
         if trip:
             item = db.execute("SELECT * FROM trips WHERE id=?", trip.groups()).fetchone()
@@ -246,30 +277,72 @@ class Handler(BaseHTTPRequestHandler):
             return self.response(200, views.place_detail(db, item, key)) if item else self.missing()
         return self.missing()
 
+    def query(self):
+        return parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+
+    def json_response(self, status, value):
+        self.response(status, json.dumps(value, ensure_ascii=False), "application/json")
+
+    def geocode(self, db):
+        args = self.query()
+        try:
+            return self.json_response(200, lookup(db, args.get("q", [""])[0], args.get("country", [""])[0]))
+        except TimeoutError:
+            return self.json_response(429, {"error": "Wyszukiwarka nie odpowiedziała. Spróbuj za chwilę lub ustaw pinezkę na mapie."})
+        except (OSError, ValueError, TypeError, AttributeError):
+            return self.json_response(503, {"error": "Wyszukiwanie jest chwilowo niedostępne. Możesz ustawić pinezkę na mapie."})
+
+    def import_archive(self, key):
+        if not hmac.compare_digest(key.encode(), self.headers.get("X-Erti-CSRF", "").encode()):
+            return self.json_response(403, {"error": "Odśwież formularz i spróbuj ponownie."})
+        if self.headers.get("X-Erti-Restore") != "replace":
+            return self.json_response(400, {"error": "Potwierdź zastąpienie istniejącej bazy."})
+        try:
+            remaining = int(self.headers.get("Content-Length", "0"))
+            if not 0 < remaining <= MAX_BYTES:
+                raise ValueError("Kopia jest pusta lub przekracza limit rozmiaru.")
+            with tempfile.TemporaryFile() as source:
+                while remaining:
+                    chunk = self.rfile.read(min(remaining, 1024 * 1024))
+                    if not chunk:
+                        raise ValueError("Przesyłanie kopii zostało przerwane.")
+                    source.write(chunk)
+                    remaining -= len(chunk)
+                source.seek(0)
+                with closing(connect(self.server.db)) as db:
+                    restore_backup(db, source)
+        except ValueError as error:
+            return self.json_response(400, {"error": str(error)})
+        return self.json_response(200, {"ok": True})
+
     def read_form(self):
         length = int(self.headers.get("Content-Length", "0"))
         mime = self.headers.get_content_type()
-        limit = UPLOAD_LIMIT + 8192 if mime == "multipart/form-data" else 128 * 1024
+        limit = UPLOAD_LIMIT * 4 + 128 * 1024 if mime == "multipart/form-data" else 128 * 1024
         if not 0 < length <= limit:
-            raise ValueError("Formularz jest pusty albo plik przekracza 40 MB.")
+            raise ValueError("Formularz jest pusty albo pliki przekraczają łącznie 160 MB.")
         raw = self.rfile.read(length)
         if mime == "application/x-www-form-urlencoded":
             values = parse_qs(raw.decode(), keep_blank_values=True, max_num_fields=24)
-            return {key: value[0] for key, value in values.items()}, None
+            return {key: value[0] for key, value in values.items()}, {}
         if mime != "multipart/form-data":
             raise ValueError("Nieobsługiwany formularz.")
         parts = BytesParser(policy=default).parsebytes(
             b"Content-Type: " + self.headers["Content-Type"].encode() + b"\r\n\r\n" + raw
         )
-        values, media = {}, None
+        values, media = {}, {}
+        size = 0
         for part in parts.iter_parts():
             name = part.get_param("name", header="content-disposition")
-            data = part.get_payload(decode=True)
-            if name == "media" and part.get_filename():
-                if not data or len(data) > UPLOAD_LIMIT:
-                    raise ValueError("Wybierz plik o wielkości do 40 MB.")
-                media = data
-            elif name in ("csrf", "name") and data:
+            filename = part.get_filename()
+            data = part.get_payload(decode=True) or b""
+            if name in ("media", "photos", "recordings") and filename:
+                size += len(data)
+                if not data or len(data) > UPLOAD_LIMIT or size > UPLOAD_LIMIT * 4:
+                    raise ValueError("Prześlij do 40 MB na plik i do 160 MB łącznie.")
+                media.setdefault(name, []).append((filename, data))
+            elif name in ("csrf", "name", "category", "latitude", "longitude", "description",
+                          "local_name", "country", "region", "historical_sources"):
                 values[name] = data.decode()
         return values, media
 
@@ -282,6 +355,8 @@ class Handler(BaseHTTPRequestHandler):
         key = self.server.session_key(self.token())
         if path != "/studio/login" and not key:
             return self.response(401, views.login("Zaloguj się, aby otworzyć panel."))
+        if path == "/studio/backup/import":
+            return self.import_archive(key)
         try:
             values, media = self.read_form()
             if path == "/studio/login":
@@ -311,9 +386,13 @@ class Handler(BaseHTTPRequestHandler):
             trip = new_trip(db, form_text(values, "name", 100, True))
             return f"/studio/trip/{trip}"
         if path == "/studio/place/new":
-            cursor = db.execute("INSERT INTO places (name,category,description,latitude,longitude) VALUES (?,?,?,?,?)",
-                                place_fields(values))
-            return f"/studio/place/{cursor.lastrowid}"
+            cursor = db.execute("""INSERT INTO places
+                (name,category,description,latitude,longitude,local_name,country,region,historical_sources,description_format)
+                VALUES (?,?,?,?,?,?,?,?,?,'markdown')""", place_fields(values))
+            place_id = cursor.lastrowid
+            for field, kind in (("photos", "photo"), ("recordings", "audio")):
+                self.add_media(db, place_id, kind, media.get(field, []))
+            return f"/studio/place/{place_id}"
         trip = re.fullmatch(r"/studio/trip/(\d{1,15})/(.+)", path)
         if trip:
             return self.edit_trip(db, *trip.groups(), values)
@@ -381,19 +460,30 @@ class Handler(BaseHTTPRequestHandler):
             db.executemany(f"UPDATE {table} SET sort=? WHERE {owner_col}=? AND {key}=?",
                            [(sort, owner, value) for sort, value in enumerate(ids, 1)])
 
-    def edit_place(self, db, place_id, action, values, data):
+    @staticmethod
+    def add_media(db, place_id, kind, files, title=""):
+        for filename, data in files:
+            ext = file_format(data, kind)
+            fallback = Path(filename.replace(chr(92), "/")).stem[:150] or "Plik"
+            label = title if title and len(files) == 1 else fallback
+            db.execute("INSERT INTO media (id,place_id,kind,ext,name,data) VALUES (?,?,?,?,?,?)",
+                       (secrets.token_hex(16), place_id, kind, ext, label, data))
+
+    def edit_place(self, db, place_id, action, values, media):
         if not db.execute("SELECT 1 FROM places WHERE id=?", (place_id,)).fetchone():
             return None
         root = f"/studio/place/{place_id}"
         if not action:
-            db.execute("UPDATE places SET name=?,category=?,description=?,latitude=?,longitude=? WHERE id=?",
-                       (*place_fields(values), place_id))
+            fields = place_fields(values)
+            db.execute("""UPDATE places SET description_format=CASE
+                       WHEN description=? THEN description_format ELSE 'markdown' END,
+                       name=?,category=?,description=?,latitude=?,longitude=?,local_name=?,country=?,region=?,
+                       historical_sources=? WHERE id=?""", (fields[2], *fields, place_id))
         elif action in ("photo", "audio"):
-            if not data:
-                raise ValueError("Wybierz plik do przesłania.")
-            ext = file_format(data, action)
-            db.execute("INSERT INTO media (id,place_id,kind,ext,name,data) VALUES (?,?,?,?,?,?)",
-                       (secrets.token_hex(16), place_id, action, ext, form_text(values, "name", 150, True), data))
+            files = media.get("media", [])
+            if not files:
+                raise ValueError("Wybierz pliki do przesłania.")
+            self.add_media(db, place_id, action, files, form_text(values, "name", 150))
         else:
             matched = re.fullmatch(r"media/([a-f0-9]{32})/(rename|replace|remove)", action)
             if not matched:
@@ -407,8 +497,10 @@ class Handler(BaseHTTPRequestHandler):
             elif operation == "rename":
                 db.execute("UPDATE media SET name=? WHERE id=?", (form_text(values, "name", 150, True), asset_id))
             else:
-                if not data:
-                    raise ValueError("Wybierz plik do przesłania.")
+                files = media.get("media", [])
+                if len(files) != 1:
+                    raise ValueError("Wybierz jeden plik zastępczy.")
+                _, data = files[0]
                 ext = file_format(data, asset["kind"])
                 db.execute("UPDATE media SET id=?,ext=?,data=?,demo_name=NULL WHERE id=?",
                            (secrets.token_hex(16), ext, data, asset_id))

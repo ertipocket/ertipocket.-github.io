@@ -133,7 +133,10 @@ function showPlace(id) {
     <a href="${escape(item.credit[2])}">licencja</a></figcaption>` : ''}
   </figure>`).join('');
   openDialog('place', place.name, `<p class="place-category">${escape(place.icon)} ${escape(place.label)}</p>
-    ${markup}${place.description ? `<p class="place-description">${escape(place.description)}</p>` : ''}
+    ${place.local_name ? `<p class="local-name" lang="${place.country === 'Armenia' ? 'hy' : 'ka'}">${escape(place.local_name)}</p>` : ''}
+    ${place.country || place.region ? `<p class="map-legend">${[place.country, place.region].filter(Boolean).map(escape).join(' · ')}</p>` : ''}
+    ${markup}${place.description_html ? `<div class="rich-description">${place.description_html}</div>`
+      : place.description ? `<p class="place-description">${escape(place.description)}</p>` : ''}
     ${audio.map(item => `<section class="place-audio"><h3>${icon('audio')} ${escape(item.name)}</h3>
       <audio controls preload="metadata" src="${escape(item.path)}" aria-label="${escape(item.name)}"></audio></section>`).join('')}
     ${!place.description && !place.media.length ? '<p>Karta jest w przygotowaniu.</p>' : ''}

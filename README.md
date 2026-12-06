@@ -43,3 +43,26 @@ Aby sprawdzić statyczny eksport lokalnie, uruchom `python3 export_demo.py dist`
 - Kachetia, Bernard Gagnon, [zdjęcie źródłowe](https://commons.wikimedia.org/wiki/File:View_of_Sighnaghi_01.jpg), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 Zdjęcia zmniejszono i wykadrowano.
+
+## Praca z Atlasem
+
+- Wybierz kraj i region. Pole nazwy lokalnej przyjmuje alfabet gruziński i ormiański. Wyszukiwanie w bazie uwzględnia nazwę główną, lokalną, kraj, region i kategorię; można łączyć je z filtrami.
+- Wpisz nazwę miejscowości albo zabytku i wybierz **Szukaj na mapie**. Wybranie wyniku lub dotknięcie mapy uzupełnia współrzędne. Nadal można je wpisać ręcznie. Wyszukiwanie korzysta z [Photon i danych OpenStreetMap](https://github.com/komoot/photon/blob/master/README.md), działa po naciśnięciu przycisku i zapisuje wyniki na siedem dni. Adres zgodnej usługi można zmienić przez `ERTI_PHOTON_URL`.
+- Pasek edytora dodaje nagłówki, pogrubienie, akapity i linki. Obsługiwane są też znaczniki wpisywane ręcznie: `## Nagłówek`, `**tekst**` i `[etykieta](https://adres)`. Akapity rozdziela pusty wiersz. Pole **Źródła historyczne** jest dostępne w Studio i w prywatnej kopii bazy.
+- Można wybrać kilka zdjęć lub nagrań z telefonu w jednym kroku. Po zapisie można zmienić tytuł lub tekst alternatywny każdego pliku. Limit wynosi 40 MB na plik i 160 MB na formularz.
+
+## Kopie zapasowe
+
+W Studio otwórz **Kopia bazy**. Eksport ZIP obejmuje Atlas, wyprawy, kolejne dni, przypisania, źródła i wszystkie zdjęcia oraz nagrania. Linki uczestników zapisane w kopii zostają odtworzone. Hasło Studio i sesje nie są częścią pliku. Zachowuj ZIP w prywatnym miejscu, bo zawiera materiały i linki dostępu.
+
+Import zastępuje bazę po potwierdzeniu. Nieprawidłowe archiwum zostaje odrzucone przed zapisem. Rozmiar przesyłanej i rozpakowanej kopii można dostosować przez `ERTI_BACKUP_MAX_BYTES` (domyślnie 2 GiB).
+
+## Propozycja bezpłatnego hostingu
+
+**Oracle Cloud Always Free, Ubuntu, Caddy i SQLite na osobnym dysku blokowym.** Jedna maszyna Arm Ampere A1 z 1 OCPU i 6 GB RAM wystarcza do wdrożenia tego prototypu. Przy tworzeniu wybierz oznaczenie **Always Free** w regionie macierzystym. Dysk startowy i osobny dysk danych wliczają się do wspólnego limitu 200 GB. Na dysku danych zamontowanym jako `/srv/erti-data` umieść SQLite i materiały. SQLite jest częścią Pythona i nie wymaga osobnego dostawcy bazy.
+
+1. Skopiuj pliki aplikacji na maszynę, np. do `/opt/erti-pocket`. Uruchom ją jako użytkownik bez uprawnień administratora przez usługę systemd z automatycznym restartem. Polecenie usługi: `python3 /opt/erti-pocket/server.py --host 127.0.0.1 --port 3000 --state-dir /srv/erti-data --secure-cookie`.
+2. Skieruj nazwę DNS na serwer. Może to być istniejąca domena lub darmowa subdomena z [Duck DNS](https://www.duckdns.org/). Otwórz porty 80 i 443 i ustaw Caddy jako reverse proxy do `127.0.0.1:3000`. [Automatyczny HTTPS w Caddy](https://caddyserver.com/docs/automatic-https).
+3. Regularnie pobieraj prywatny plik ZIP na własne urządzenie. Dysk zachowuje dane po restarcie i ponownym wdrożeniu aplikacji. Kopia poza Oracle pozwala odtworzyć bazę, jeśli instancja lub konto zostaną wygaszone.
+
+Mogą wystąpić braki darmowej pojemności w regionie. Oracle może odzyskać nieaktywną instancję, więc plan nie gwarantuje ciągłej dostępności. Pozostań przy zasobach Always Free i nie przechodź na płatny plan. Oracle może wymagać karty do weryfikacji konta. [Zasoby Always Free](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) · [FAQ Oracle](https://www.oracle.com/cloud/free/faq/).
