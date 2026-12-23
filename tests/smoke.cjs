@@ -6,6 +6,7 @@ const { join } = require('node:path');
 const { chromium, devices } = require('playwright');
 
 const password = 'erti-test-password-only';
+const photoCaption = 'Zdjęcie testowe. ' + 'Dłuższy opis miejsca, ciekawostka i wspomnienie z podróży. '.repeat(15) + '\nDrugi akapit.';
 const root = join(__dirname, '..');
 
 function wavFixture() {
@@ -124,8 +125,14 @@ async function makeTrip(page, name) {
     await studio.getByLabel('Zdjęcie (JPG, PNG, WebP)').filter({ visible: true }).first().setInputFiles({
       name: 'test.png', mimeType: 'image/png', buffer: photo,
     });
-    await studio.locator('form[action$="/photo"]').getByLabel('Tekst alternatywny zdjęcia').fill('Zdjęcie testowe');
+    await studio.locator('form[action$="/photo"]').getByLabel('Podpis zdjęcia').fill(photoCaption);
     await studio.getByRole('button', { name: 'Dodaj zdjęcie' }).click();
+    const photoRow = studio.locator('.asset-row').filter({ has: studio.locator('img') }).last();
+    assert.equal(await photoRow.getByLabel('Podpis zdjęcia').inputValue(), photoCaption);
+    assert.equal(await photoRow.getByLabel('Podpis zdjęcia').getAttribute('maxlength'), '1500');
+    await photoRow.getByLabel('Podpis zdjęcia').fill(photoCaption + ' Zmieniono.');
+    await photoRow.getByRole('button', { name: 'Zapisz podpis' }).click();
+    assert.equal(await photoRow.getByLabel('Podpis zdjęcia').inputValue(), photoCaption + ' Zmieniono.');
     const uploadAudio = studio.locator('form[action$="/audio"]');
     await uploadAudio.getByLabel('Nagranie (MP3, WAV, OGG, M4A)').setInputFiles(wavFixture());
     await uploadAudio.getByLabel('Tytuł nagrania').fill('Próba nagrania');
@@ -196,6 +203,7 @@ async function makeTrip(page, name) {
     await page.getByRole('heading', { name: 'Punkt testowy' }).waitFor();
     await page.getByText('Zmieniony opis testowy <b>jako tekst</b>.').waitFor();
     await page.getByRole('heading', { name: 'Śródtytuł' }).waitFor();
+    assert.equal(await page.locator('.photo-caption').last().textContent(), photoCaption + ' Zmieniono.');
     assert.equal(await page.getByRole('link', { name: 'link', exact: true }).getAttribute('href'), 'https://example.org');
     assert(tileRequests.length > 0);
     await page.getByRole('button', { name: 'Zamknij', exact: true }).click();
@@ -210,7 +218,7 @@ async function makeTrip(page, name) {
     await page.getByRole('button', { name: /Punkt testowy/ }).click();
     const dialog = page.getByRole('dialog');
     await dialog.getByText('Zmieniony opis testowy <b>jako tekst</b>.').waitFor();
-    assert(await dialog.getByRole('img', { name: 'Zdjęcie testowe' }).evaluate(img => img.decode().then(() => img.naturalWidth > 0)));
+    assert(await dialog.getByRole('img', { name: photoCaption + ' Zmieniono.' }).evaluate(img => img.decode().then(() => img.naturalWidth > 0)));
     const audio = dialog.locator('audio[aria-label="Własne nagranie testowe"]');
     await audio.evaluate(node => { node.play().catch(() => {}); });
     await page.waitForFunction(() => document.querySelector('audio[aria-label="Własne nagranie testowe"]').currentTime > 0.1);

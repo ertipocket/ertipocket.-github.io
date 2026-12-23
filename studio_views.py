@@ -3,7 +3,7 @@
 from html import escape
 
 from atlas import REGIONS, search_key
-from studio_store import TAGS, days_for, media_for, members_for
+from studio_store import TAGS, PHOTO_CAPTION_LIMIT, AUDIO_TITLE_LIMIT, days_for, media_for, members_for
 
 MOUNTAIN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 19 6-10 3 4 4-8 7 14H2Z"/><path d="m12 11 3 2 2-1"/></svg>'
 
@@ -23,6 +23,16 @@ def form(key, action, body, class_name="", upload=False):
 
 def field(label, name, value="", kind="text", extra=""):
     return f'<label class="field">{label}<input type="{kind}" name="{name}" value="{h(value)}" {extra}></label>'
+
+
+def media_name_field(kind, value="", required=False):
+    required_attr = " required" if required else ""
+    if kind == "photo":
+        return (f'<label class="field">Podpis zdjęcia'
+                f'<textarea name="name" rows="6" maxlength="{PHOTO_CAPTION_LIMIT}"{required_attr}>{h(value)}</textarea>'
+                f'<small>Do {PHOTO_CAPTION_LIMIT} znaków.</small></label>')
+    return field("Tytuł nagrania", "name", value,
+                 extra=f'maxlength="{AUDIO_TITLE_LIMIT}"{required_attr}')
 
 
 def btn(label, soft=False, extra=""):
@@ -250,8 +260,8 @@ def place_detail(db, place, key):
     for media in media_for(db, place["id"]):
         url = f'{root}/media/{media["id"]}'
         image = f'<img src="{url}" alt="">' if media["kind"] == "photo" else f'<audio controls preload="none" src="{url}"></audio>'
-        label = "Tekst alternatywny zdjęcia" if media["kind"] == "photo" else "Tytuł nagrania"
-        rename = form(key, url + "/rename", field(label, "name", media["name"], extra='required maxlength="150"') + btn("Zapisz nazwę", True))
+        save_label = "Zapisz podpis" if media["kind"] == "photo" else "Zapisz nazwę"
+        rename = form(key, url + "/rename", media_name_field(media["kind"], media["name"], required=True) + btn(save_label, True))
         replace = file_form(key, url + "/replace", media["kind"], "Zastąp plik", named=False)
         remove = form(key, url + "/remove", btn("Usuń plik", True), "confirm-media")
         items.append(f'<article class="asset-row">{image}{rename}{replace}{remove}</article>')
@@ -267,9 +277,8 @@ def place_detail(db, place, key):
 def file_form(key, action, kind, button, named=True, multiple=False):
     types = '.jpg,.jpeg,.png,.webp' if kind == "photo" else '.mp3,.wav,.ogg,.m4a,.mp4,audio/*'
     title = "Zdjęcie (JPG, PNG, WebP)" if kind == "photo" else "Nagranie (MP3, WAV, OGG, M4A)"
-    label = "Tekst alternatywny zdjęcia" if kind == "photo" else "Tytuł nagrania"
-    name = field(label, "name", extra='maxlength="150"') if named else ""
+    name = media_name_field(kind) if named else ""
     if multiple:
-        name += '<p class="map-legend">Przy wielu plikach tytuły będą pochodziły z nazw plików.</p>'
+        name += '<p class="map-legend">Przy wielu plikach podpisy lub tytuły będą pochodziły z nazw plików; zmienisz je osobno po dodaniu.</p>'
     return form(key, action, f'<label class="field">{title}<input type="file" name="media" accept="{types}" {"multiple" if multiple else ""} required></label>'
                 + name + btn(button, True), "upload-form", upload=True)

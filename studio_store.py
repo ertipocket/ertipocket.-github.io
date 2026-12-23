@@ -38,6 +38,13 @@ MIME = {
     "mp3": "audio/mpeg", "wav": "audio/wav", "ogg": "audio/ogg", "m4a": "audio/mp4",
 }
 UPLOAD_LIMIT = 40 * 1024 * 1024
+PHOTO_CAPTION_LIMIT = 1500
+AUDIO_TITLE_LIMIT = 150
+
+
+def media_name_limit(kind):
+    return PHOTO_CAPTION_LIMIT if kind == "photo" else AUDIO_TITLE_LIMIT
+
 BASE = Path(__file__).resolve().parent
 
 

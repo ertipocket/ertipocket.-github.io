@@ -27,7 +27,7 @@ from geocoder import lookup
 from hosted_store import HostedDatabase, HostedUnavailable
 from studio_store import (
     BASE, MIME, TAGS, UPLOAD_LIMIT, authorized_media, connect, content_bytes,
-    file_format, guide_for, initialize, new_day, new_trip,
+    file_format, guide_for, initialize, media_name_limit, new_day, new_trip,
 )
 
 PUBLIC = {
@@ -59,6 +59,11 @@ def form_text(values, key, limit, required=False):
     if len(value) > limit or required and not value:
         raise ValueError(f"Wypełnij wymagane pola. Maksymalna długość tego pola to {limit} znaków.")
     return value
+
+
+def media_name(values, kind, required=False):
+    normalized = {"name": values.get("name", "").replace("\r\n", "\n").replace("\r", "\n")}
+    return form_text(normalized, "name", media_name_limit(kind), required)
 
 
 def place_fields(values):
@@ -529,7 +534,7 @@ class Handler(BaseHTTPRequestHandler):
             files = media.get("media", [])
             if not files:
                 raise ValueError("Wybierz pliki do przesłania.")
-            self.add_media(db, place_id, action, files, form_text(values, "name", 150))
+            self.add_media(db, place_id, action, files, media_name(values, action))
         else:
             matched = re.fullmatch(r"media/([a-f0-9]{32})/(rename|replace|remove)", action)
             if not matched:
@@ -543,7 +548,7 @@ class Handler(BaseHTTPRequestHandler):
                     db.retire(asset["storage_key"])
                 db.execute("DELETE FROM media WHERE id=?", (asset_id,))
             elif operation == "rename":
-                db.execute("UPDATE media SET name=? WHERE id=?", (form_text(values, "name", 150, True), asset_id))
+                db.execute("UPDATE media SET name=? WHERE id=?", (media_name(values, asset["kind"], True), asset_id))
             else:
                 files = media.get("media", [])
                 if len(files) != 1:

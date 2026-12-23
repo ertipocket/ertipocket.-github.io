@@ -10,7 +10,7 @@ from contextlib import closing
 from zipfile import ZIP_DEFLATED, ZipFile, BadZipFile
 
 from atlas import PLACE_COLUMNS, REGIONS
-from studio_store import MIME, TAGS, PUBLIC_PHOTOS, UPLOAD_LIMIT, content_bytes, file_format, initialize, connect
+from studio_store import MIME, TAGS, PUBLIC_PHOTOS, UPLOAD_LIMIT, content_bytes, file_format, initialize, connect, media_name_limit
 
 TABLES = {
     "meta": ("key", "value"),
@@ -56,6 +56,8 @@ def valid_row(table, row):
     for field, limit in (("name", 150), ("key", 100), ("value", 200), ("region", 100), ("local_name", 120),
                          ("description", 16000), ("historical_sources", 16000)):
         if field in item:
+            if field == "name" and table == "media":
+                limit = media_name_limit(item["kind"])
             required(isinstance(item[field], str) and len(item[field]) <= limit)
     if table == "places":
         required(item["category"] in TAGS and item["country"] in ("", *REGIONS)

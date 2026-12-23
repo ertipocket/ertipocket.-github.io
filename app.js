@@ -129,8 +129,9 @@ function showPlace(id) {
   const audio = place.media.filter(item => item.kind === 'audio');
   const markup = photos.map(item => `<figure class="place-photo">
     <img src="${escape(item.path)}" alt="${escape(item.name)}">
-    ${item.credit ? `<figcaption><a href="${escape(item.credit[1])}">${escape(item.credit[0])}</a> ·
-    <a href="${escape(item.credit[2])}">licencja</a></figcaption>` : ''}
+    <figcaption>${item.name ? `<span class="photo-caption">${escape(item.name)}</span>` : ''}
+    ${item.credit ? `<a href="${escape(item.credit[1])}">${escape(item.credit[0])}</a> ·
+    <a href="${escape(item.credit[2])}">licencja</a>` : ''}</figcaption>
   </figure>`).join('');
   openDialog('place', place.name, `<p class="place-category">${escape(place.icon)} ${escape(place.label)}</p>
     ${place.local_name ? `<p class="local-name" lang="${place.country === 'Armenia' ? 'hy' : 'ka'}">${escape(place.local_name)}</p>` : ''}
